@@ -1,0 +1,43 @@
+cmake_minimum_required(VERSION 3.16)
+project(wow_vision LANGUAGES CXX)
+
+if(NOT WIN32)
+    message(FATAL_ERROR "截图后端需要 Windows")
+endif()
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
+endif()
+
+add_library(wow_vision STATIC src/frame.cpp src/capture.cpp src/match_points.cpp)
+target_include_directories(wow_vision PUBLIC src)
+target_link_libraries(wow_vision PRIVATE gdi32 user32)
+
+add_executable(wow_probe src/main.cpp)
+target_link_libraries(wow_probe PRIVATE wow_vision)
+if(MINGW)
+    enable_language(RC)
+    target_sources(wow_probe PRIVATE src/dpi.rc)
+    target_link_options(wow_probe PRIVATE -municode)
+elseif(MSVC)
+    target_sources(wow_probe PRIVATE src/dpi.manifest)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(vision_tests tests/vision_tests.cpp)
+    target_link_libraries(vision_tests PRIVATE wow_vision)
+    add_test(NAME frame_and_bmp COMMAND vision_tests)
+
+    add_executable(match_points_tests tests/match_points_tests.cpp)
+    target_link_libraries(match_points_tests PRIVATE wow_vision)
+    add_test(NAME match_points COMMAND match_points_tests)
+
+    add_executable(find_points_tests tests/find_points_tests.cpp)
+    target_link_libraries(find_points_tests PRIVATE wow_vision)
+    add_test(NAME find_points COMMAND find_points_tests)
+endif()
