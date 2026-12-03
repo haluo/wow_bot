@@ -36,7 +36,8 @@ void Controller::resume(Clock::time_point now) {
 }
 
 TickResult Controller::tick(const Observation& observation, Clock::time_point now) {
-    if (run_state_ != RunState::Running || std::holds_alternative<FrameUnavailable>(observation))
+    if (run_state_ != RunState::Running || std::holds_alternative<FrameUnavailable>(observation) ||
+        std::holds_alternative<TargetUncertain>(observation))
         return {};
 
     const auto* position = std::get_if<Point>(&observation);

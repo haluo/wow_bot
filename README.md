@@ -76,3 +76,42 @@ std::vector<wow::Point> locate_pattern(const wow::Frame& frame) {
 搜索区域按左、上、宽、高填写。锚点和所有采样点都须位于区域内，只有写入图案的点才检查颜色。结果按从上到下、从左到右排列，保留重叠命中。返回坐标相对于当前帧左上角，即使搜索区域从帧中部开始也沿用该原点。
 
 没有命中或区域容不下整个图案时，返回空列表。区域越界或宽高小于等于零时抛出 `std::out_of_range`。空图案和非法容差的处理与 `match_points` 一致。
+
+## 怪物与采集物检测
+
+`wow_detect` 从本地 BMP 读入画面，输出候选框、选中坐标和控制器产生的动作请求。可以只传一张图片，也可以按采集顺序传入多张，逐帧观察选中目标的变化。回放以每帧 100 毫秒的模拟时间驱动控制器，点击请求仅输出到终端。
+
+### 构建检测工具
+
+启用 `WOW_WITH_YOLO` 需要与编译器和体系结构匹配的 OpenCV 4，包含 core、imgproc、dnn 组件。本机验证使用 MSVC x64 和 OpenCV 4.6。以下命令在已初始化 MSVC x64 开发环境的 PowerShell 中执行，将 `$opencv` 改为自己的 OpenCV 安装目录。已有的 MinGW 基础构建可继续单独使用。
+
+```powershell
+$opencv = 'D:\dev\opencv\opencv\build\x64\vc15'
+$env:PATH = "$opencv\bin;$env:PATH"
+cmake -S . -B build/msvc-yolo -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release -DWOW_WITH_YOLO=ON "-DOpenCV_DIR=$opencv/lib"
+cmake --build build/msvc-yolo
+ctest --test-dir build/msvc-yolo --output-on-failure
+```
+
+### 用瑟银矿样本试跑
+
+仓库中的 [小型瑟银矿样本](samples/thorium/small-thorium.bmp) 由原图转换为项目使用的 32 位 BMP。图片为 358 × 328 像素，人工标注框为左 101、上 36、宽 150、高 239。旁边的 [YOLO 标注](samples/thorium/small-thorium.txt) 采用归一化中心坐标和宽高，此样本的类别 0 表示小型瑟银矿。游戏画面版权归 Blizzard Entertainment，Warcraft Wiki 文件记录的上传者为 Yuvalal。[原始图片与来源记录](https://warcraft.wiki.gg/wiki/File:Small_Thorium_Vein.png)
+
+```powershell
+$sample = 'samples/thorium/small-thorium.bmp'
+.\build\msvc-yolo\wow_detect.exe reference $sample 101 36 150 239 $sample
+```
+
+`reference` 从第一张图裁出参考块，在后续各帧中查找相关系数最高的位置，最低相似度为 0.85。用原图回放，框中心应为 `(176,155)`。这种方式适合复现相同视角和尺寸下的定位。自动化测试还将矿脉图块移到新坐标，并检查空白帧。
+
+### 用 YOLO 模型检测
+
+将自己的检测权重导出为固定 640 × 640 输入的 ONNX。命令参数依次为模型路径、模型类别总数、目标类别编号、一个或多个 BMP 路径。例如，若训练集有怪物和矿脉两个类别，且矿脉的编号为 1，可以运行：
+
+```powershell
+.\build\msvc-yolo\wow_detect.exe yolo .\models\wow.onnx 2 1 .\samples\thorium\small-thorium.bmp
+```
+
+示例模型路径由调用者提供。检测器支持 YOLOv5 的 `[1,N,5+C]` 和 YOLOv8 的 `[1,4+C,N]` 浮点检测输出，要求坐标已解码为模型输入像素，框格式为中心坐标和宽高，抑制重复框由程序完成。程序等比缩放并填边，将同类候选框映射回原图，置信度门槛为 0.25，重复框抑制的 IoU 阈值为 0.45。怪物和矿脉的识别效果取决于模型训练时的类别和样本。[OpenCV YOLO 模型说明](https://docs.opencv.org/4.x/da/d9d/tutorial_dnn_yolo.html)
+
+`TargetSelector` 首次选取得分最高的目标。后续优先跟踪上一中心点 80 像素内最近的同类候选，连续两帧找不到才报告目标消失，之后才重新选取。临近的同类目标相互交叉时可能交换身份。切换采集区域或视角时可调用 `reset()` 清除跟踪记录。
