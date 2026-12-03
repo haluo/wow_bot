@@ -13,7 +13,7 @@ if(MSVC)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
 endif()
 
-add_library(wow_vision STATIC src/frame.cpp src/capture.cpp src/match_points.cpp)
+add_library(wow_vision STATIC src/frame.cpp src/capture.cpp src/match_points.cpp src/controller.cpp)
 target_include_directories(wow_vision PUBLIC src)
 target_link_libraries(wow_vision PRIVATE gdi32 user32)
 
@@ -40,4 +40,8 @@ if(BUILD_TESTING)
     add_executable(find_points_tests tests/find_points_tests.cpp)
     target_link_libraries(find_points_tests PRIVATE wow_vision)
     add_test(NAME find_points COMMAND find_points_tests)
+
+    add_executable(controller_tests tests/controller_tests.cpp)
+    target_link_libraries(controller_tests PRIVATE wow_vision)
+    add_test(NAME controller COMMAND controller_tests)
 endif()
