@@ -1,21 +1,13 @@
 #pragma once
 
 #include "match_points.hpp"
+#include "interaction.hpp"
 
 #include <chrono>
 #include <variant>
 
 namespace wow {
 
-struct FrameUnavailable {};
-struct TargetAbsent {};
-struct TargetUncertain {}; // 有画面，但暂时无法确认上一帧的目标是否已经消失。
-// Point 表示已找到目标，坐标相对于本次识别的帧。
-using Observation = std::variant<FrameUnavailable, TargetAbsent, Point, TargetUncertain>;
-
-struct ClickRequest {
-    Point position;
-};
 struct TargetDisappeared {};
 struct ConfirmationTimedOut {};
 // 每轮最多产生一个事件。std::monostate 表示本轮无需处理。
@@ -24,7 +16,7 @@ using TickResult = std::variant<std::monostate, ClickRequest, TargetDisappeared,
 class Controller {
 public:
     using Clock = std::chrono::steady_clock;
-    enum class RunState { Stopped, Running, Paused };
+    using RunState = wow::RunState;
 
     // 确认时限必须大于零。创建后处于停止状态，首次 start 后开始接受观察。
     explicit Controller(Clock::duration confirmation_timeout);

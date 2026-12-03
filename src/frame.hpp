@@ -6,6 +6,10 @@
 
 namespace wow {
 
+struct Point {
+    int x, y;
+};
+
 // 像素矩形由左上角坐标和宽高表示。
 struct Region {
     int x, y, width, height;

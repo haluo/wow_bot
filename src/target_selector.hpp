@@ -4,12 +4,6 @@
 
 namespace wow {
 
-struct Detection {
-    int class_id;
-    Region box; // 当前帧的像素矩形。
-    float confidence;
-};
-
 class TargetSelector {
 public:
     TargetSelector(int class_id, float min_confidence, int tracking_radius = 80);

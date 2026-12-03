@@ -83,7 +83,7 @@ std::vector<wow::Point> locate_pattern(const wow::Frame& frame) {
 
 ### 构建检测工具
 
-启用 `WOW_WITH_YOLO` 需要与编译器和体系结构匹配的 OpenCV 4，包含 core、imgproc、dnn 组件。本机验证使用 MSVC x64 和 OpenCV 4.6。以下命令在已初始化 MSVC x64 开发环境的 PowerShell 中执行，将 `$opencv` 改为自己的 OpenCV 安装目录。已有的 MinGW 基础构建可继续单独使用。
+默认构建会生成 `wow_detect`，可直接回放或实时运行固定位置判色。启用 `WOW_WITH_YOLO` 会额外提供 `reference` 和 `yolo` 检测方式，需要与编译器和体系结构匹配的 OpenCV 4，包含 core、imgproc、dnn 组件。本机验证使用 MSVC x64 和 OpenCV 4.6。以下命令在已初始化 MSVC x64 开发环境的 PowerShell 中执行，将 `$opencv` 改为自己的 OpenCV 安装目录。
 
 ```powershell
 $opencv = 'D:\dev\opencv\opencv\build\x64\vc15'
@@ -115,3 +115,61 @@ $sample = 'samples/thorium/small-thorium.bmp'
 示例模型路径由调用者提供。检测器支持 YOLOv5 的 `[1,N,5+C]` 和 YOLOv8 的 `[1,4+C,N]` 浮点检测输出，要求坐标已解码为模型输入像素，框格式为中心坐标和宽高，抑制重复框由程序完成。程序等比缩放并填边，将同类候选框映射回原图，置信度门槛为 0.25，重复框抑制的 IoU 阈值为 0.45。怪物和矿脉的识别效果取决于模型训练时的类别和样本。[OpenCV YOLO 模型说明](https://docs.opencv.org/4.x/da/d9d/tutorial_dnn_yolo.html)
 
 `TargetSelector` 首次选取得分最高的目标。后续优先跟踪上一中心点 80 像素内最近的同类候选，连续两帧找不到才报告目标消失，之后才重新选取。临近的同类目标相互交叉时可能交换身份。切换采集区域或视角时可调用 `reset()` 清除跟踪记录。
+
+## 场景运行与扩展
+
+基础库 `wow_vision` 负责采集、找色、跟踪和场景运行。内置场景编译在独立的 `wow_scenes` 库中，链接它时会一并链接基础库。仅复用采集或运行器的程序可以只链接 `wow_vision`，单独构建该目标可运行 `cmake --build build --target wow_vision`。
+
+命令行根据场景名调用组装函数。判色场景使用像素规则，采矿场景组合目标观察器和采集完成规则。使用模板或 YOLO 时，组装函数使用可选的 `wow_yolo` 库创建检测器。入口负责提供 BMP 序列或窗口帧源、运行时钟和观察记录，将动作请求打印到终端。
+
+| 位置 | 职责 |
+| --- | --- |
+| [运行器](src/runtime/scene_runner.hpp) | 为每份有效帧调用一次场景，分发本轮动作请求并返回观察记录。暂停时冻结场景时间，画面尺寸变化时重置场景 |
+| [帧输入](src/runtime/frame_source.hpp) | BMP 序列提供间隔 100 毫秒的模拟时间，窗口输入使用单调时钟，每次采集至少间隔约 100 毫秒 |
+| [目标观察器](src/scenes/target_observer.hpp) | 在同一帧上检测候选并跟踪选中位置，供需要目标坐标的场景复用 |
+| [检测场景](src/scenes/detection_scene.cpp) | 实现原有 `reference` 和 `yolo` 命令的点击请求、消失确认、超时逻辑 |
+| [采矿场景](src/scenes/mining/mining_scene.cpp) | 寻找矿脉、请求交互、等待独立的采集结果提示。场景自己保存等待状态和时限 |
+| [判色场景](src/scenes/color_scene.cpp) | 按配置的采样点读取颜色，输出是否匹配。可用于观察技能栏等位置固定的界面元素 |
+
+### 试跑纯判色
+
+在默认构建中用两个已知像素验证场景。每个 `--point` 后面依次为 X、Y、红、绿、蓝和容差。所有点都满足时输出 `selected=(172,151) color-match`，坐标取自第一个点。颜色不符时输出 `color-mismatch`，采样点越界时输出 `color-out-of-frame`。该场景只记录观察结果。
+
+```powershell
+$sample = 'samples/thorium/small-thorium.bmp'
+.\build\wow_detect.exe colors --point 172 151 29 159 119 0 --point 150 100 32 170 135 0 $sample
+```
+
+要观察实时技能栏，把采样点换成游戏客户区中标定的位置，并将最后的 BMP 路径换为 `--window "游戏窗口的完整标题" 50`。
+
+### 试跑采矿
+
+用同一张瑟银矿图回放两帧，第一帧应输出 `click-request mining-interact`，第二帧应输出 `awaiting-mining-result`。
+
+```powershell
+$sample = 'samples/thorium/small-thorium.bmp'
+$detect = '.\build\msvc-yolo\wow_detect.exe'
+& $detect mining reference $sample 101 36 150 239 $sample $sample
+```
+
+将输入改为 `--window`、完整窗口标题和采集次数，即可观察真实窗口。目标区域需要可见。窗口最小化或暂时不可用时输出 `unavailable` 及原因，保留等待状态并继续下一次采集。全部尝试均失败时命令以非零状态退出。
+
+```powershell
+& $detect mining reference $sample 101 36 150 239 --window "游戏窗口的完整标题" 50
+```
+
+使用自训练模型时，改用 `mining yolo 模型.onnx 类别总数 矿脉类别编号`，后面接相同的场景选项和输入。完成提示需要在实际客户端上标定。用 `--success-pixel X Y R G B 容差` 指定采样点，可重复传入多个点。所有点须在同一帧命中。采样坐标相对于输入帧，应选择本轮采集成功后出现的独立提示。启动时已经亮起的提示须先消退，再开始新交互。
+
+以下参数仅演示格式，坐标和颜色需要替换为自己的标定值。
+
+```powershell
+& $detect mining reference $sample 101 36 150 239 --success-pixel 12 8 220 180 60 8 --timeout-ms 8000 --window "游戏窗口的完整标题" 100
+```
+
+未配置完成提示时仍可验证发现矿脉和发起交互。矿脉消失、采集失败都不会产生 `mining-complete`。默认确认时限为 8 秒，超时后输出 `mining-timeout`。同一矿脉持续可见期间只请求一次交互。
+
+### 添加另一个场景
+
+1. 在 `src/scenes/` 下实现 `Scene::tick(frame, now)` 和 `reset()`。例如打怪场景可同时观察目标位置、姓名板和技能栏，自行判断何时请求选中、何时确认成功。
+2. 将源文件加入 CMake 的 `wow_scenes` 目标。在 [命令组装模块](src/cli/scene_commands.cpp) 编写返回 `std::unique_ptr<Scene>` 的组装函数，消费该场景的选项，然后在 `scenes` 表登记名称、函数和用法。余下参数由入口统一解析成帧源。C++ 宿主也可直接构造场景并调用 `run_frames(scene, source, trace)`。
+3. 为场景构造确定的帧和时间序列，断言动作请求和状态事件。动作坐标相对于本帧，后续接入实际执行器时可通过运行器的 `ActionSink` 接收。
