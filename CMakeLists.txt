@@ -15,8 +15,10 @@ endif()
 
 add_library(wow_vision STATIC
     src/frame.cpp src/capture.cpp src/match_points.cpp src/controller.cpp src/target_selector.cpp
-    src/runtime/scene_runner.cpp src/runtime/frame_source.cpp)
+    src/runtime/scene_runner.cpp src/runtime/frame_source.cpp src/runtime/action_executor.cpp
+    src/runtime/key_bindings.cpp src/runtime/window_actions.cpp)
 target_include_directories(wow_vision PUBLIC src)
+target_compile_definitions(wow_vision PRIVATE _WIN32_WINNT=0x0601)
 target_link_libraries(wow_vision PRIVATE gdi32 user32)
 
 add_library(wow_scenes STATIC
@@ -86,6 +88,9 @@ if(BUILD_TESTING)
     add_executable(scene_tests tests/scene_tests.cpp)
     target_link_libraries(scene_tests PRIVATE wow_scenes)
     add_test(NAME scene_runtime_and_mining COMMAND scene_tests)
+    add_executable(action_tests tests/action_tests.cpp)
+    target_link_libraries(action_tests PRIVATE wow_scenes)
+    add_test(NAME scene_keys_and_movement COMMAND action_tests)
     add_test(NAME colors_without_detector COMMAND wow_detect colors
              --point 172 151 29 159 119 0 --point 150 100 32 170 135 0
              "${CMAKE_CURRENT_SOURCE_DIR}/samples/thorium/small-thorium.bmp")

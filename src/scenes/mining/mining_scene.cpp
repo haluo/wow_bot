@@ -57,7 +57,7 @@ SceneDecision MiningScene::decide(const Observation& ore, std::optional<bool> co
     phase_ = Phase::AwaitingResult;
     ore_cleared_ = false;
     requested_at_ = now;
-    return {ClickRequest{*position}, "mining-interact"};
+    return {ClickRequest{*position, MouseButton::Right}, "mining-interact"};
 }
 
 } // wow 命名空间

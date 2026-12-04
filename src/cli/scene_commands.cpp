@@ -2,6 +2,7 @@
 #include "scenes/color_scene.hpp"
 #include "scenes/detection_scene.hpp"
 #include "scenes/mining/mining_scene.hpp"
+#include "runtime/key_bindings.hpp"
 
 #ifdef WOW_WITH_YOLO
 #include "reference_detector.hpp"
@@ -101,7 +102,13 @@ std::unique_ptr<Scene> make_mining(Arguments& args) {
 std::unique_ptr<Scene> make_colors(Arguments& args) {
     std::vector<PointRule> points;
     while (args.consume(L"--point")) points.push_back(point_rule(args));
-    return std::make_unique<ColorScene>(std::move(points));
+    std::optional<ActionRequest> action;
+    if (args.consume(L"--tap")) action = KeyTap{parse_game_key(args.take())};
+    else if (args.consume(L"--hold")) {
+        const auto key = parse_game_key(args.take());
+        action = KeyHold{key, std::chrono::milliseconds(args.number())};
+    }
+    return std::make_unique<ColorScene>(std::move(points), action);
 }
 
 struct SceneCommand {
@@ -113,7 +120,7 @@ struct SceneCommand {
 constexpr SceneCommand scenes[] = {
     {L"detection", make_detection, "  wow_detect [detection] 检测方式 输入\n"},
     {L"mining", make_mining, "  wow_detect mining 检测方式 [--success-pixel X Y R G B 容差] [--timeout-ms 毫秒] 输入\n"},
-    {L"colors", make_colors, "  wow_detect colors --point X Y R G B 容差 [--point ...] 输入\n"}
+    {L"colors", make_colors, "  wow_detect colors --point X Y R G B 容差 [--point ...] [--tap 动作 | --hold 动作 毫秒] 输入\n"}
 };
 
 } // 匿名命名空间
@@ -132,7 +139,10 @@ void print_usage(std::FILE* out) {
     std::fputs("检测方式（需启用 WOW_WITH_YOLO）：\n"
                "  reference 参考.bmp 左 上 宽 高\n"
                "  yolo 模型.onnx 类别总数 目标类别编号\n"
-               "输入为一个或多个 BMP 路径，或 --window 完整窗口标题 帧数。\n", out);
+               "输入为一个或多个 BMP 路径，或 --window 完整窗口标题 帧数。\n"
+               "输入前可添加 --bind 动作 单键（可重复），或用 --send-input 向前台目标窗口发送动作。默认仅记录。\n"
+               "动作：Interact、Skill1、MoveForward、MoveBackward、TurnLeft、TurnRight、StrafeLeft、StrafeRight、Jump。\n"
+               "按住时长为 1 到 2000 毫秒。\n", out);
 }
 
 } // wow::cli 命名空间

@@ -22,7 +22,12 @@ FrameSource bmp_sequence(std::vector<std::wstring> paths) {
 
 FrameSource window_sequence(std::wstring title, int count) {
     if (title.empty() || count <= 0) throw std::invalid_argument("窗口标题不能为空，采集帧数须为正数");
-    return [title = std::move(title), count, next = SceneTime::min()]() mutable -> std::optional<TimedFrame> {
+    return window_sequence([title = std::move(title)] { return capture_client(title); }, count);
+}
+
+FrameSource window_sequence(std::function<Frame()> capture, int count) {
+    if (count <= 0) throw std::invalid_argument("采集帧数须为正数");
+    return [capture = std::move(capture), count, next = SceneTime::min()]() mutable -> std::optional<TimedFrame> {
         if (count == 0) return std::nullopt;
         --count;
         const auto before = std::chrono::steady_clock::now();
@@ -31,7 +36,7 @@ FrameSource window_sequence(std::wstring title, int count) {
         const auto now = std::chrono::steady_clock::now();
         next = now + interval;
         try {
-            return TimedFrame{capture_client(title), now, {}};
+            return TimedFrame{capture(), now, {}};
         } catch (const std::runtime_error& error) {
             return TimedFrame{std::nullopt, now, error.what()};
         } catch (const std::out_of_range& error) {
@@ -40,8 +45,7 @@ FrameSource window_sequence(std::wstring title, int count) {
     };
 }
 
-std::size_t run_frames(Scene& scene, FrameSource next, const FrameTrace& trace, SceneRunner::ActionSink on_action) {
-    SceneRunner runner(scene, std::move(on_action));
+static std::size_t run(SceneRunner& runner, FrameSource& next, const FrameTrace& trace) {
     runner.start();
     std::size_t valid = 0, index = 0;
     while (auto sample = next()) {
@@ -50,7 +54,18 @@ std::size_t run_frames(Scene& scene, FrameSource next, const FrameTrace& trace, 
         if (frame) ++valid;
         trace(++index, *step, sample->error);
     }
+    runner.stop();
     return valid;
+}
+
+std::size_t run_frames(Scene& scene, FrameSource next, const FrameTrace& trace, SceneRunner::ActionSink on_action) {
+    SceneRunner runner(scene, std::move(on_action));
+    return run(runner, next, trace);
+}
+
+std::size_t run_frames(Scene& scene, FrameSource next, const FrameTrace& trace, ActionExecutor& executor) {
+    SceneRunner runner(scene, executor);
+    return run(runner, next, trace);
 }
 
 } // wow 命名空间

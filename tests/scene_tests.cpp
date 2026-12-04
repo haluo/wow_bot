@@ -41,6 +41,7 @@ void test_mining_evidence() {
     wow::MiningScene mining(observer(detections), mining_config());
     wow::SceneRunner runner(mining, [&](const wow::ClickRequest& click) {
         check(click.position.x == 1 && click.position.y == 0, "请求须沿用本帧选中的坐标");
+        check(click.button == wow::MouseButton::Right, "采矿应请求右键交互");
         ++actions;
     });
     auto ore = make_frame(true, false);

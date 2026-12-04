@@ -1,4 +1,4 @@
-#include "capture.hpp"
+#include "window_target.hpp"
 
 #include <windows.h>
 #include <stdexcept>
@@ -21,7 +21,9 @@ struct Bitmap {
     ~Bitmap() { if (handle) DeleteObject(handle); }
 };
 
-HWND find_window(const std::wstring& title) {
+} // 匿名命名空间
+
+HWND find_capture_window(const std::wstring& title) {
     if (title.empty())
         throw std::invalid_argument("窗口标题不能为空");
     HWND found = nullptr;
@@ -39,10 +41,11 @@ HWND find_window(const std::wstring& title) {
     return found;
 }
 
-} // 匿名命名空间
-
 Frame capture_client(const std::wstring& title, std::optional<Region> region) {
-    const HWND window = find_window(title);
+    return capture_window(find_capture_window(title), region);
+}
+
+Frame capture_window(HWND window, std::optional<Region> region) {
     RECT client{};
     if (!GetClientRect(window, &client))
         throw std::runtime_error("无法读取窗口客户区");

@@ -125,6 +125,8 @@ $sample = 'samples/thorium/small-thorium.bmp'
 | 位置 | 职责 |
 | --- | --- |
 | [运行器](src/runtime/scene_runner.hpp) | 为每份有效帧调用一次场景，分发本轮动作请求并返回观察记录。暂停时冻结场景时间，画面尺寸变化时重置场景 |
+| [动作执行](src/runtime/action_executor.hpp) | 接收点击、点按和限时按住请求，统一处理松键时限和取消 |
+| [键位绑定](src/runtime/key_bindings.hpp) | 把场景中的逻辑动作映射到玩家的实际键位 |
 | [帧输入](src/runtime/frame_source.hpp) | BMP 序列提供间隔 100 毫秒的模拟时间，窗口输入使用单调时钟，每次采集至少间隔约 100 毫秒 |
 | [目标观察器](src/scenes/target_observer.hpp) | 在同一帧上检测候选并跟踪选中位置，供需要目标坐标的场景复用 |
 | [检测场景](src/scenes/detection_scene.cpp) | 实现原有 `reference` 和 `yolo` 命令的点击请求、消失确认、超时逻辑 |
@@ -133,7 +135,7 @@ $sample = 'samples/thorium/small-thorium.bmp'
 
 ### 试跑纯判色
 
-在默认构建中用两个已知像素验证场景。每个 `--point` 后面依次为 X、Y、红、绿、蓝和容差。所有点都满足时输出 `selected=(172,151) color-match`，坐标取自第一个点。颜色不符时输出 `color-mismatch`，采样点越界时输出 `color-out-of-frame`。该场景只记录观察结果。
+在默认构建中用两个已知像素验证场景。每个 `--point` 后面依次为 X、Y、红、绿、蓝和容差。所有点都满足时输出 `selected=(172,151) color-match`，坐标取自第一个点。颜色不符时输出 `color-mismatch`，采样点越界时输出 `color-out-of-frame`。默认只记录观察结果。
 
 ```powershell
 $sample = 'samples/thorium/small-thorium.bmp'
@@ -141,6 +143,34 @@ $sample = 'samples/thorium/small-thorium.bmp'
 ```
 
 要观察实时技能栏，把采样点换成游戏客户区中标定的位置，并将最后的 BMP 路径换为 `--window "游戏窗口的完整标题" 50`。
+
+### 快捷键与限时移动
+
+在 `colors` 的采样点后加 `--tap 动作` 或 `--hold 动作 毫秒`。第一次命中触发一次，持续命中只记录颜色。观察到颜色不符后，下次命中可再次触发。以下示例回放同一张图四次，第一条点按一次技能键，第二条模拟按住前进键 300 毫秒。输出中的 `down` 和 `up` 可用来检查按下和松开，`vk` 是绑定后的 Windows 虚拟键码。
+
+```powershell
+$sample = 'samples/thorium/small-thorium.bmp'
+$frames = @($sample) * 4
+.\build\wow_detect.exe colors --point 172 151 29 159 119 0 --tap Skill1 --bind Skill1 F2 @frames
+.\build\wow_detect.exe colors --point 172 151 29 159 119 0 --hold MoveForward 300 @frames
+```
+
+| 逻辑动作 | 默认键位 |
+| --- | --- |
+| `Interact`、`Skill1`、`Jump` | F、1、空格 |
+| `MoveForward`、`MoveBackward` | W、S |
+| `TurnLeft`、`TurnRight` | A、D |
+| `StrafeLeft`、`StrafeRight` | Q、E |
+
+用可重复的 `--bind 动作 单键` 匹配自己的游戏设置。支持字母、数字、F1 到 F12、Space 和 Up、Down、Left、Right。一次可按住一个键，时长为 1 到 2000 毫秒。新的不同动作会先松开原键。运行器在暂停、停止、遇到空帧或画面尺寸变化时取消按住状态，回放结束时也会松键。
+
+要实际发送，把下例的颜色、坐标和标题换成客户端的标定值。目标窗口须可见并位于前台。程序按完整标题绑定一个窗口，后台等待期间会消耗采集帧数，方便从终端切回游戏。实时执行器独立于截图检查到期和失焦，按 Ctrl+C 可结束采集并松键。判色场景发送配置的快捷键，检测场景发送左键，采矿场景在矿脉位置发送右键。
+
+```powershell
+.\build\wow_detect.exe colors --point 12 8 220 180 60 8 --hold MoveForward 300 --bind MoveForward W --send-input --window "游戏窗口的完整标题" 100
+```
+
+窗口执行器使用定向的 Win32 按键和鼠标消息。投递成功表示消息已进入目标窗口的队列，游戏是否响应要通过实际画面确认。BMP 回放和省略 `--send-input` 的窗口采集均只记录动作。
 
 ### 试跑采矿
 
@@ -172,4 +202,4 @@ $detect = '.\build\msvc-yolo\wow_detect.exe'
 
 1. 在 `src/scenes/` 下实现 `Scene::tick(frame, now)` 和 `reset()`。例如打怪场景可同时观察目标位置、姓名板和技能栏，自行判断何时请求选中、何时确认成功。
 2. 将源文件加入 CMake 的 `wow_scenes` 目标。在 [命令组装模块](src/cli/scene_commands.cpp) 编写返回 `std::unique_ptr<Scene>` 的组装函数，消费该场景的选项，然后在 `scenes` 表登记名称、函数和用法。余下参数由入口统一解析成帧源。C++ 宿主也可直接构造场景并调用 `run_frames(scene, source, trace)`。
-3. 为场景构造确定的帧和时间序列，断言动作请求和状态事件。动作坐标相对于本帧，后续接入实际执行器时可通过运行器的 `ActionSink` 接收。
+3. 在 `SceneDecision::action` 中返回 `ClickRequest`、`KeyTap{GameKey::Skill1}` 或 `KeyHold{GameKey::MoveForward, std::chrono::milliseconds(300)}`。点击坐标相对于本帧。为场景构造确定的帧和时间序列，通过 `run_frames(scene, source, trace, executor)` 接入记录器或窗口执行器并验证动作。

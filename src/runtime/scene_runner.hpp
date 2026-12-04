@@ -1,6 +1,6 @@
 #pragma once
 
-#include "interaction.hpp"
+#include "runtime/action_executor.hpp"
 
 #include <chrono>
 #include <functional>
@@ -9,10 +9,8 @@
 
 namespace wow {
 
-using SceneTime = std::chrono::steady_clock::time_point;
-
 struct SceneDecision {
-    std::optional<ClickRequest> action;
+    std::optional<ActionRequest> action;
     std::string_view event; // 场景提供静态事件名，用于记录本轮转移的原因。
 };
 
@@ -31,8 +29,13 @@ public:
 
 class SceneRunner {
 public:
+    // 保留点击观察回调。需要接收全部动作并管理按键释放的宿主传入 ActionExecutor。
     using ActionSink = std::function<void(const ClickRequest&)>;
     explicit SceneRunner(Scene& scene, ActionSink on_action = {});
+    SceneRunner(Scene& scene, ActionExecutor& executor);
+    ~SceneRunner();
+    SceneRunner(const SceneRunner&) = delete;
+    SceneRunner& operator=(const SceneRunner&) = delete;
     void start();
     void pause(SceneTime now);
     void resume(SceneTime now);
@@ -43,6 +46,7 @@ public:
 private:
     Scene& scene_;
     ActionSink on_action_;
+    ActionExecutor* executor_ = nullptr;
     RunState state_ = RunState::Stopped;
     SceneTime paused_at_{};
     SceneTime::duration paused_duration_{};
