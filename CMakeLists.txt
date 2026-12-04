@@ -25,9 +25,7 @@ target_link_libraries(wow_vision PRIVATE gdi32 user32)
 add_library(wow_scenes STATIC)
 target_link_libraries(wow_scenes PUBLIC wow_vision)
 
-if(MINGW)
-    enable_language(RC)
-endif()
+enable_language(RC)
 function(configure_window_cli target)
     if(MINGW)
         target_sources(${target} PRIVATE src/dpi.rc)
@@ -40,6 +38,11 @@ endfunction()
 add_executable(wow_probe src/main.cpp)
 target_link_libraries(wow_probe PRIVATE wow_vision)
 configure_window_cli(wow_probe)
+
+add_executable(wow_calibrate WIN32 src/calibrate/main.cpp src/calibrate/canvas.cpp
+    src/calibrate/calibration.cpp src/calibrate/calibrate.rc)
+target_link_libraries(wow_calibrate PRIVATE wow_vision comdlg32 comctl32 dwmapi shell32)
+configure_window_cli(wow_calibrate)
 
 add_library(wow_scene_cli STATIC src/cli/arguments.cpp src/cli/scene_commands.cpp)
 target_link_libraries(wow_scene_cli PUBLIC wow_vision)
@@ -106,6 +109,10 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(calibration_tests tests/calibration_tests.cpp src/calibrate/calibration.cpp)
+    target_link_libraries(calibration_tests PRIVATE wow_vision)
+    add_test(NAME calibration COMMAND calibration_tests)
+
     add_executable(vision_tests tests/vision_tests.cpp)
     target_link_libraries(vision_tests PRIVATE wow_vision)
     add_test(NAME frame_and_bmp COMMAND vision_tests)
