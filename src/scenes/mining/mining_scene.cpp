@@ -29,7 +29,7 @@ std::optional<bool> MiningScene::observe_completion(const Frame& frame) const {
 }
 
 SceneStep MiningScene::tick(const Frame& frame, SceneTime now) {
-    auto step = ore_.observe(frame);
+    auto step = ore_.observe(frame, config_.excluded);
     step.decision = decide(step.target, observe_completion(frame), now);
     return step;
 }

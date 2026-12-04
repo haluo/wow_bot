@@ -1,6 +1,7 @@
 #pragma once
 
 #include "runtime/action_executor.hpp"
+#include "navigation/guidance.hpp"
 
 #include <chrono>
 #include <functional>
@@ -12,18 +13,21 @@ namespace wow {
 struct SceneDecision {
     std::optional<ActionRequest> action;
     std::string_view event; // 场景提供静态事件名，用于记录本轮转移的原因。
+    bool cancel_active = false; // 本帧已不足以支持正在执行的按住动作。
 };
 
 struct SceneStep {
     std::vector<Detection> candidates;
     Observation target = FrameUnavailable{};
     SceneDecision decision;
+    std::optional<Guidance> guidance;
 };
 
 class Scene {
 public:
     virtual ~Scene() = default;
     virtual void reset() = 0;
+    virtual void interrupt() {} // 暂停或缺帧时，放弃依赖连续观测的证据。
     virtual SceneStep tick(const Frame& frame, SceneTime now) = 0;
 };
 

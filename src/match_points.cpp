@@ -16,13 +16,13 @@ void validate_rules(const std::vector<PointRule>& rules) {
     }
 }
 
-bool matches_color(const Pixel& pixel, const PointRule& rule) {
-    return std::abs(pixel.red - rule.expected.red) <= rule.tolerance &&
-           std::abs(pixel.green - rule.expected.green) <= rule.tolerance &&
-           std::abs(pixel.blue - rule.expected.blue) <= rule.tolerance;
-}
-
 } // 匿名命名空间
+
+bool matches_color(const Pixel& pixel, Rgb expected, int tolerance) {
+    return std::abs(pixel.red - expected.red) <= tolerance &&
+           std::abs(pixel.green - expected.green) <= tolerance &&
+           std::abs(pixel.blue - expected.blue) <= tolerance;
+}
 
 MatchResult match_points(const Frame& frame, const std::vector<PointRule>& rules) {
     validate_rules(rules);
@@ -34,7 +34,7 @@ MatchResult match_points(const Frame& frame, const std::vector<PointRule>& rules
         }
 
         const auto& pixel = frame.at(rule.x, rule.y);
-        if (!matches_color(pixel, rule)) {
+        if (!matches_color(pixel, rule.expected, rule.tolerance)) {
             result.mismatches.push_back({rule, Rgb{pixel.red, pixel.green, pixel.blue}});
         }
     }
@@ -65,7 +65,7 @@ std::vector<Point> find_points(const Frame& frame, Region region, const std::vec
     for (int y = region.y - min_offset.y; y < end_y; ++y) {
         for (int x = region.x - min_offset.x; x < end_x; ++x) {
             const bool matched = std::all_of(pattern.begin(), pattern.end(), [&](const PointRule& rule) {
-                return matches_color(frame.at(x + rule.x, y + rule.y), rule);
+                return matches_color(frame.at(x + rule.x, y + rule.y), rule.expected, rule.tolerance);
             });
             if (matched) anchors.push_back({x, y});
         }

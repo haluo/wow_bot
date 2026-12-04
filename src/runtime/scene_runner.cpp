@@ -29,6 +29,7 @@ void SceneRunner::pause(SceneTime now) {
         paused_at_ = now;
         state_ = RunState::Paused;
         if (executor_) executor_->cancel();
+        scene_.interrupt();
     }
 }
 
@@ -48,6 +49,7 @@ std::optional<SceneStep> SceneRunner::tick(const Frame* frame, SceneTime now) {
     if (state_ != RunState::Running) return std::nullopt;
     if (!frame) {
         if (executor_) executor_->cancel();
+        scene_.interrupt();
         return SceneStep{};
     }
     if (executor_) executor_->advance(now);
@@ -58,6 +60,7 @@ std::optional<SceneStep> SceneRunner::tick(const Frame* frame, SceneTime now) {
     width_ = frame->width();
     height_ = frame->height();
     auto step = scene_.tick(*frame, now - paused_duration_);
+    if (step.decision.cancel_active && executor_) executor_->cancel();
     if (step.decision.action) {
         const auto& action = *step.decision.action;
         if (executor_) executor_->submit(action, now);

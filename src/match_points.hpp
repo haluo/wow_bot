@@ -12,6 +12,9 @@ struct Rgb {
     std::uint8_t red, green, blue;
 };
 
+// 三个颜色通道均落在给定容差内时命中。
+bool matches_color(const Pixel& pixel, Rgb expected, int tolerance);
+
 struct PointRule {
     int x, y;
     Rgb expected;

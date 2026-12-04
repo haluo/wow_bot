@@ -24,6 +24,7 @@ private:
 };
 
 PointRule point_rule(Arguments& args);
+Rgb rgb(Arguments& args);
 
 struct SceneCommand {
     const wchar_t* name;

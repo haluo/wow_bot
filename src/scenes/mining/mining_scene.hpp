@@ -9,6 +9,7 @@ struct MiningConfig {
     // 标定拾取等明确的采集完成提示，坐标相对于当前帧。空列表可用于观察交互请求。
     std::vector<PointRule> completion_points;
     SceneTime::duration timeout = std::chrono::seconds(8);
+    std::optional<Region> excluded; // 转入主画面采矿后排除小地图。
 };
 
 class MiningScene final : public Scene {

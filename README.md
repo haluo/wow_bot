@@ -99,7 +99,7 @@ std::vector<wow::Point> locate_pattern(const wow::Frame& frame) {
 
 ### 构建检测工具
 
-默认构建提供综合入口 `wow_detect` 和独立判色入口 `wow_colors`，两者都能回放或实时判色。启用 `WOW_WITH_YOLO` 会额外生成 `wow_mining` 和 `wow_detection`，并为它们和综合入口提供 `reference` 和 `yolo` 检测方式，需要与编译器和体系结构匹配的 OpenCV 4，包含 core、imgproc、dnn 组件。本机验证使用 MSVC x64 和 OpenCV 4.6。以下命令在已初始化 MSVC x64 开发环境的 PowerShell 中执行，将 `$opencv` 改为自己的 OpenCV 安装目录。
+默认构建提供综合入口 `wow_detect`、独立判色入口 `wow_colors` 和小地图导航入口 `wow_navigation`。启用 `WOW_WITH_YOLO` 会额外生成 `wow_mining` 和 `wow_detection`，并为它们和综合入口提供 `reference` 和 `yolo` 检测方式，需要与编译器和体系结构匹配的 OpenCV 4，包含 core、imgproc、dnn 组件。本机验证使用 MSVC x64 和 OpenCV 4.6。以下命令在已初始化 MSVC x64 开发环境的 PowerShell 中执行，将 `$opencv` 改为自己的 OpenCV 安装目录。
 
 ```powershell
 $opencv = 'D:\dev\opencv\opencv\build\x64\vc15'
@@ -145,6 +145,7 @@ $sample = 'samples/thorium/small-thorium.bmp'
 | 场景 | 构建命令 | 示例入口 |
 | --- | --- | --- |
 | 判色 | `cmake --build build --target wow_colors` | `wow_colors.exe --point ...` |
+| 小地图导航 | `cmake --build build --target wow_navigation` | `wow_navigation.exe --minimap ...` |
 | 采矿 | `cmake --build build/msvc-yolo --target wow_mining` | `wow_mining.exe reference ...` |
 | 检测 | `cmake --build build/msvc-yolo --target wow_detection` | `wow_detection.exe yolo ...` |
 
@@ -159,6 +160,8 @@ $sample = 'samples/thorium/small-thorium.bmp'
 | [键位绑定](src/runtime/key_bindings.hpp) | 把场景中的逻辑动作映射到玩家的实际键位 |
 | [帧输入](src/runtime/frame_source.hpp) | BMP 序列提供间隔 100 毫秒的模拟时间，窗口输入使用单调时钟，每次采集至少间隔约 100 毫秒 |
 | [目标观察器](src/scenes/target_observer.hpp) | 在同一帧上检测候选并跟踪选中位置，供需要目标坐标的场景复用 |
+| [导航计算](src/navigation/guidance.hpp) 和 [小地图观测](src/navigation/minimap.hpp) | 计算屏幕坐标中的带符号转角和像素距离，从标定区域提取箭头朝向、矿点中心 |
+| [导航场景](src/scenes/navigation/navigation_scene.hpp) | 跟踪单个目标，发出限时移动请求，检查动作结果，到达后可交给另一个场景 |
 | [检测场景](src/scenes/detection/detection_scene.cpp) | 实现原有 `reference` 和 `yolo` 命令的点击请求、消失确认、超时逻辑 |
 | [采矿场景](src/scenes/mining/mining_scene.cpp) | 寻找矿脉、请求交互、等待独立的采集结果提示。场景自己保存等待状态和时限 |
 | [判色场景](src/scenes/colors/color_scene.cpp) | 按配置的采样点读取颜色，输出是否匹配。可用于观察技能栏等位置固定的界面元素 |
@@ -201,6 +204,43 @@ $frames = @($sample) * 4
 ```
 
 窗口执行器使用定向的 Win32 按键和鼠标消息。投递成功表示消息已进入目标窗口的队列，游戏是否响应要通过实际画面确认。BMP 回放和省略 `--send-input` 的窗口采集均只记录动作。
+
+### 用小地图导航到一个矿点
+
+导航采用固定朝北、缩放不变的小地图。用 `wow_calibrate` 打开完整客户区截图，记下小地图内容区的左、上、宽、高，以及玩家箭头中心的整帧坐标。从箭尖和矿点各取一个能区分背景的颜色。箭尖采样环的内外半径以玩家中心为原点，调到转身时只有箭尖一侧命中。矿点取色须覆盖同一图标中至少两个相连像素。
+
+下面是完整的离线回放。四张 48 × 48 的合成图依次表示玩家面北、转向右边的矿点、前进后靠近、进入到达半径。重复帧用于模拟动作持续时间和连续观测。
+
+```powershell
+$dir = 'samples/navigation'
+$frames = @("$dir/turn.bmp") * 3 + @("$dir/aligned.bmp") * 7 + @("$dir/closer.bmp") * 5 + @("$dir/near.bmp") * 2
+$nav = @('--minimap',0,0,48,48,'--player',24,24,'--tip',3,5,0,220,255,0,'--ore',255,194,30,0)
+.\build\wow_navigation.exe @nav @frames
+```
+
+回放应看到 `TurnRight`、`nav-turn-confirmed`、`MoveForward`、`nav-move-confirmed` 和 `nav-arrived`。输出的 `turn-deg` 正值表示右转，负值表示左转，目标在正后方时选右转。转向要看到箭头按请求的方向转动并更接近目标方向，前进要看到同一矿点的像素距离缩短。每次松键后用两帧复核。连续两帧进入到达半径后停止移动。
+
+| 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `--arrive-px`、`--aligned-deg` | 8 像素、12 度 | 到达半径、允许前进的朝向误差 |
+| `--progress-px`、`--track-px` | 2、12 像素 | 前进后要求的距离缩短量、相邻观测间同一矿点允许的最大位移 |
+| `--icon-span` | 12 像素 | 单个矿点色块的最大宽度和高度 |
+| `--turn-ms`、`--forward-ms` | 120、250 毫秒 | 单次转向和前进的最长按键时间 |
+
+初次选择最近且可区分的矿点。锁定后，箭头无法判定、矿点丢失、跟踪范围出现多个候选或采集失败，都会松键并等待重新观测。同类动作连续三次未能验证进展会进入 `nav-stalled`，重新启动场景后才恢复。这个循环适用于接近小地图上已经出现的单个静止目标，遇到障碍会停下。
+
+在游戏中，将上面 `$nav` 的合成图参数替换为客户区实测值，用实际窗口标题进行预览。可用 `--bind TurnLeft Left --bind TurnRight Right` 匹配游戏内的转身键位。实时执行时在 `--window` 前显式添加 `--send-input`，并将游戏置于前台。
+
+```powershell
+.\build\wow_navigation.exe @nav --window "游戏窗口的完整标题" 100
+```
+
+采矿场景同样接受 `$nav`。到达之后，它从下一帧开始识别主画面矿脉，剔除与小地图相交的候选框，再由原有的采矿逻辑发起右键交互并等待结果。下例使用模板检测，模板需要与实际矿脉外观匹配。
+
+```powershell
+$sample = 'samples/thorium/small-thorium.bmp'
+.\build\msvc-yolo\wow_mining.exe reference $sample 101 36 150 239 @nav --window "游戏窗口的完整标题" 100
+```
 
 ### 试跑采矿
 

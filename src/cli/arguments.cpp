@@ -38,8 +38,10 @@ std::uint8_t byte(Arguments& args) {
 
 } // 匿名命名空间
 
+Rgb rgb(Arguments& args) { return {byte(args), byte(args), byte(args)}; }
+
 PointRule point_rule(Arguments& args) {
-    return {args.number(), args.number(), {byte(args), byte(args), byte(args)}, byte(args)};
+    return {args.number(), args.number(), rgb(args), byte(args)};
 }
 
 } // wow::cli 命名空间

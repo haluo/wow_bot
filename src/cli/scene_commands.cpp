@@ -15,6 +15,8 @@ void print_step(std::size_t index, const SceneStep& step, const std::string& err
     else if (std::holds_alternative<TargetUncertain>(step.target)) std::printf(" uncertain");
     else if (std::holds_alternative<FrameUnavailable>(step.target)) std::printf(" unavailable");
     else std::printf(" absent");
+    if (step.guidance)
+        std::printf(" distance-px=%.2f turn-deg=%.1f", step.guidance->distance_px, step.guidance->turn_degrees);
     if (step.decision.action) {
         const auto& action = *step.decision.action;
         if (const auto* tap = std::get_if<KeyTap>(&action))
