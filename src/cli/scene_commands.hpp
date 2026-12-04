@@ -1,7 +1,8 @@
 #pragma once
 
 #include "runtime/scene_runner.hpp"
-#include <cstdio>
+#include "match_points.hpp"
+#include <initializer_list>
 #include <memory>
 
 namespace wow::cli {
@@ -22,8 +23,18 @@ private:
     wchar_t** values_;
 };
 
-using SceneFactory = std::unique_ptr<Scene> (*)(Arguments&);
-SceneFactory select_scene(Arguments& args);
-void print_usage(std::FILE* out);
+PointRule point_rule(Arguments& args);
+
+struct SceneCommand {
+    const wchar_t* name;
+    const char* arguments;
+    std::unique_ptr<Scene> (*create)(Arguments&);
+    bool uses_detector = false;
+};
+
+// 单场景入口直接读取参数，综合入口按场景名分派。旧检测命令还可从检测方式开始。
+int run_cli(int argc, wchar_t** argv, const char* program,
+            std::initializer_list<const SceneCommand*> commands,
+            const SceneCommand* legacy_detection = nullptr);
 
 } // wow::cli 命名空间

@@ -1,148 +1,147 @@
 #include "cli/scene_commands.hpp"
-#include "scenes/color_scene.hpp"
-#include "scenes/detection_scene.hpp"
-#include "scenes/mining/mining_scene.hpp"
-#include "runtime/key_bindings.hpp"
+#include "runtime/frame_source.hpp"
+#include "runtime/window_actions.hpp"
 
-#ifdef WOW_WITH_YOLO
-#include "reference_detector.hpp"
-#include "yolo_detector.hpp"
-#endif
-
-#include <cerrno>
-#include <cwchar>
+#include <cstdio>
 #include <stdexcept>
 #include <utility>
 
 namespace wow::cli {
-
-bool Arguments::consume(std::wstring_view value) {
-    if (!count_ || peek() != value) return false;
-    take();
-    return true;
-}
-
-const wchar_t* Arguments::take() {
-    if (!count_) throw std::invalid_argument("参数不完整，请使用 --help 查看用法");
-    --count_;
-    return *values_++;
-}
-
-int Arguments::number() {
-    const auto* s = take();
-    wchar_t* end{};
-    errno = 0;
-    const long n = std::wcstol(s, &end, 10);
-    if (s == end || *end || errno == ERANGE || n < 0)
-        throw std::invalid_argument("参数应为非负整数");
-    return static_cast<int>(n);
-}
-
 namespace {
 
-std::uint8_t byte(Arguments& args) {
-    const int value = args.number();
-    if (value > 255) throw std::invalid_argument("颜色通道和容差须在 0 到 255 之间");
-    return static_cast<std::uint8_t>(value);
-}
-
-PointRule point_rule(Arguments& args) {
-    return {args.number(), args.number(), {byte(args), byte(args), byte(args)}, byte(args)};
-}
-
-TargetObserver target_observer(Arguments& args) {
-    // 包含检测方式和至少一个输入，沿用旧命令的用法错误退出码。
-    const auto mode = args.peek();
-    if (mode == L"reference") {
-        if (args.remaining() < 7) throw InvalidCommandSyntax{};
-    } else if (mode == L"yolo") {
-        if (args.remaining() < 5) throw InvalidCommandSyntax{};
-    } else {
-        throw InvalidCommandSyntax{};
+void print_step(std::size_t index, const SceneStep& step, const std::string& error) {
+    std::printf("frame=%zu candidates=%zu", index, step.candidates.size());
+    if (const auto* p = std::get_if<Point>(&step.target)) std::printf(" selected=(%d,%d)", p->x, p->y);
+    else if (std::holds_alternative<TargetUncertain>(step.target)) std::printf(" uncertain");
+    else if (std::holds_alternative<FrameUnavailable>(step.target)) std::printf(" unavailable");
+    else std::printf(" absent");
+    if (step.decision.action) {
+        const auto& action = *step.decision.action;
+        if (const auto* tap = std::get_if<KeyTap>(&action))
+            std::printf(" key-tap-request=%s", game_key_name(tap->key));
+        else if (const auto* hold = std::get_if<KeyHold>(&action))
+            std::printf(" key-hold-request=%s duration-ms=%lld", game_key_name(hold->key),
+                        static_cast<long long>(hold->duration.count()));
+        else std::printf(" click-request");
     }
-#ifdef WOW_WITH_YOLO
-    static constexpr float min_confidence = 0.25f;
-    if (args.consume(L"reference")) {
-        const auto sample = load_bmp(args.take());
-        const Region box{args.number(), args.number(), args.number(), args.number()};
-        ReferenceDetector detector(sample, box);
-        return TargetObserver([detector = std::move(detector)](const Frame& frame) {
-            return detector.detect(frame);
-        }, TargetSelector(0, min_confidence));
+    const auto event = step.decision.event;
+    if (!event.empty()) std::printf(" %.*s", static_cast<int>(event.size()), event.data());
+    if (!error.empty()) std::printf(" error=%s", error.c_str());
+    std::printf("\n");
+    for (const auto& candidate : step.candidates) {
+        const auto& b = candidate.box;
+        std::printf("  class=%d score=%.3f box=(%d,%d,%d,%d)\n",
+                    candidate.class_id, candidate.confidence, b.x, b.y, b.width, b.height);
     }
-    args.take();
-    const auto* path = args.take();
-    const int class_count = args.number();
-    const int class_id = args.number();
-    if (class_id >= class_count) throw std::invalid_argument("目标类别编号应小于类别总数");
-    YoloDetector detector(path, class_count);
-    return TargetObserver([detector = std::move(detector), class_id](const Frame& frame) mutable {
-        return detector.detect(frame, class_id, min_confidence);
-    }, TargetSelector(class_id, min_confidence));
-#else
-    throw std::invalid_argument("reference 和 yolo 需要启用 WOW_WITH_YOLO，当前构建可运行 colors");
-#endif
 }
 
-std::unique_ptr<Scene> make_detection(Arguments& args) {
-    return std::make_unique<DetectionScene>(target_observer(args));
+volatile LONG interrupted = 0;
+
+bool stopping() { return InterlockedCompareExchange(&interrupted, 0, 0) != 0; }
+
+BOOL WINAPI interrupt(DWORD event) {
+    if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT) return FALSE;
+    InterlockedExchange(&interrupted, 1);
+    return TRUE;
 }
 
-std::unique_ptr<Scene> make_mining(Arguments& args) {
-    auto ore = target_observer(args);
-    MiningConfig config;
+std::size_t run(Scene& scene, Arguments& args) {
+    KeyBindings bindings;
+    bool send = false;
     while (true) {
-        if (args.consume(L"--success-pixel")) config.completion_points.push_back(point_rule(args));
-        else if (args.consume(L"--timeout-ms")) config.timeout = std::chrono::milliseconds(args.number());
-        else break;
+        if (args.consume(L"--send-input")) send = true;
+        else if (args.consume(L"--bind")) {
+            const auto action = parse_game_key(args.take());
+            bindings.bind(action, args.take());
+        } else break;
     }
-    return std::make_unique<MiningScene>(std::move(ore), std::move(config));
-}
-
-std::unique_ptr<Scene> make_colors(Arguments& args) {
-    std::vector<PointRule> points;
-    while (args.consume(L"--point")) points.push_back(point_rule(args));
-    std::optional<ActionRequest> action;
-    if (args.consume(L"--tap")) action = KeyTap{parse_game_key(args.take())};
-    else if (args.consume(L"--hold")) {
-        const auto key = parse_game_key(args.take());
-        action = KeyHold{key, std::chrono::milliseconds(args.number())};
+    if (!args.remaining()) throw std::invalid_argument("缺少 BMP 路径或窗口输入");
+    FrameSource source;
+    if (args.consume(L"--window")) {
+        if (args.remaining() != 2) throw std::invalid_argument("--window 需要完整窗口标题和采集帧数");
+        const auto* title = args.take();
+        const auto count = args.number();
+        if (send) {
+            WindowActions executor(title, bindings, stopping);
+            source = window_sequence([&executor] { return executor.capture(); }, count);
+            if (!SetConsoleCtrlHandler(interrupt, TRUE)) throw std::runtime_error("无法监听控制台中断");
+            return run_frames(scene, [&source]() -> std::optional<TimedFrame> {
+                if (stopping()) return std::nullopt;
+                return source();
+            }, print_step, executor);
+        }
+        source = window_sequence(title, count);
+    } else {
+        if (send) throw std::invalid_argument("--send-input 只能搭配 --window，BMP 回放仅记录动作");
+        std::vector<std::wstring> paths;
+        while (args.remaining()) {
+            if (args.peek().substr(0, 2) == L"--") throw std::invalid_argument("未知选项或选项位置有误，请查看 --help");
+            paths.emplace_back(args.take());
+        }
+        source = bmp_sequence(std::move(paths));
     }
-    return std::make_unique<ColorScene>(std::move(points), action);
+    ActionTimeline preview([&bindings](GameKey key, bool down) {
+        std::printf("preview key=%s vk=0x%02X %s\n", game_key_name(key),
+                    static_cast<unsigned>(bindings.resolve(key)), down ? "down" : "up");
+    }, [](const ClickRequest&) {});
+    return run_frames(scene, std::move(source), print_step, preview);
 }
 
-struct SceneCommand {
-    std::wstring_view name;
-    SceneFactory create;
-    const char* usage;
-};
+using Commands = std::initializer_list<const SceneCommand*>;
 
-constexpr SceneCommand scenes[] = {
-    {L"detection", make_detection, "  wow_detect [detection] 检测方式 输入\n"},
-    {L"mining", make_mining, "  wow_detect mining 检测方式 [--success-pixel X Y R G B 容差] [--timeout-ms 毫秒] 输入\n"},
-    {L"colors", make_colors, "  wow_detect colors --point X Y R G B 容差 [--point ...] [--tap 动作 | --hold 动作 毫秒] 输入\n"}
-};
-
-} // 匿名命名空间
-
-SceneFactory select_scene(Arguments& args) {
-    for (const auto& command : scenes)
-        if (args.consume(command.name)) return command.create;
-    // 兼容直接以检测器名称开头的旧命令。
-    if (args.peek() == L"reference" || args.peek() == L"yolo") return make_detection;
-    return nullptr;
-}
-
-void print_usage(std::FILE* out) {
+void print_usage(std::FILE* out, const char* program, Commands commands, const SceneCommand* legacy_detection) {
     std::fputs("用法：\n", out);
-    for (const auto& command : scenes) std::fputs(command.usage, out);
-    std::fputs("检测方式（需启用 WOW_WITH_YOLO）：\n"
-               "  reference 参考.bmp 左 上 宽 高\n"
-               "  yolo 模型.onnx 类别总数 目标类别编号\n"
-               "输入为一个或多个 BMP 路径，或 --window 完整窗口标题 帧数。\n"
+    bool uses_detector = false;
+    for (const auto* command : commands) {
+        std::fprintf(out, "  %s", program);
+        if (commands.size() > 1)
+            std::fprintf(out, command == legacy_detection ? " [%ls]" : " %ls", command->name);
+        std::fprintf(out, " %s\n", command->arguments);
+        uses_detector = uses_detector || command->uses_detector;
+    }
+    if (uses_detector)
+        std::fputs("检测方式（需启用 WOW_WITH_YOLO）：\n"
+                   "  reference 参考.bmp 左 上 宽 高\n"
+                   "  yolo 模型.onnx 类别总数 目标类别编号\n", out);
+    std::fputs("输入为一个或多个 BMP 路径，或 --window 完整窗口标题 帧数。\n"
                "输入前可添加 --bind 动作 单键（可重复），或用 --send-input 向前台目标窗口发送动作。默认仅记录。\n"
                "动作：Interact、Skill1、MoveForward、MoveBackward、TurnLeft、TurnRight、StrafeLeft、StrafeRight、Jump。\n"
                "按住时长为 1 到 2000 毫秒。\n", out);
+}
+
+} // 匿名命名空间
+
+int run_cli(int argc, wchar_t** argv, const char* program, Commands commands,
+            const SceneCommand* legacy_detection) {
+    try {
+        Arguments args(argc - 1, argv + 1);
+        const SceneCommand* selected = nullptr;
+        if (commands.size() == 1) {
+            selected = *commands.begin();
+        } else {
+            for (const auto* command : commands) {
+                if (args.consume(command->name)) {
+                    selected = command;
+                    break;
+                }
+            }
+            if (!selected && (args.peek() == L"reference" || args.peek() == L"yolo"))
+                selected = legacy_detection;
+        }
+        if (args.peek() == L"--help") {
+            print_usage(stdout, program, commands, legacy_detection);
+            return 0;
+        }
+        if (!selected || !args.remaining()) throw InvalidCommandSyntax{};
+        auto scene = selected->create(args);
+        return run(*scene, args) ? 0 : 1;
+    } catch (const InvalidCommandSyntax&) {
+        print_usage(stderr, program, commands, legacy_detection);
+        return 2;
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        return 1;
+    }
 }
 
 } // wow::cli 命名空间

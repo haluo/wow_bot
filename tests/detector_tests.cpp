@@ -1,5 +1,5 @@
-#include "reference_detector.hpp"
-#include "yolo_output.hpp"
+#include "vision/reference_detector.hpp"
+#include "vision/yolo_output.hpp"
 
 #include <cmath>
 #include <cstdio>

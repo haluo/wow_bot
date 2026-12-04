@@ -1,6 +1,6 @@
 #include "runtime/frame_source.hpp"
 #include "runtime/key_bindings.hpp"
-#include "scenes/color_scene.hpp"
+#include "scenes/colors/color_scene.hpp"
 #include <cstdio>
 #include <stdexcept>
 

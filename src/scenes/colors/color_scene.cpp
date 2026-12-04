@@ -1,4 +1,4 @@
-#include "scenes/color_scene.hpp"
+#include "scenes/colors/color_scene.hpp"
 
 #include <algorithm>
 #include <stdexcept>

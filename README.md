@@ -83,7 +83,7 @@ std::vector<wow::Point> locate_pattern(const wow::Frame& frame) {
 
 ### 构建检测工具
 
-默认构建会生成 `wow_detect`，可直接回放或实时运行固定位置判色。启用 `WOW_WITH_YOLO` 会额外提供 `reference` 和 `yolo` 检测方式，需要与编译器和体系结构匹配的 OpenCV 4，包含 core、imgproc、dnn 组件。本机验证使用 MSVC x64 和 OpenCV 4.6。以下命令在已初始化 MSVC x64 开发环境的 PowerShell 中执行，将 `$opencv` 改为自己的 OpenCV 安装目录。
+默认构建提供综合入口 `wow_detect` 和独立判色入口 `wow_colors`，两者都能回放或实时判色。启用 `WOW_WITH_YOLO` 会额外生成 `wow_mining` 和 `wow_detection`，并为它们和综合入口提供 `reference` 和 `yolo` 检测方式，需要与编译器和体系结构匹配的 OpenCV 4，包含 core、imgproc、dnn 组件。本机验证使用 MSVC x64 和 OpenCV 4.6。以下命令在已初始化 MSVC x64 开发环境的 PowerShell 中执行，将 `$opencv` 改为自己的 OpenCV 安装目录。
 
 ```powershell
 $opencv = 'D:\dev\opencv\opencv\build\x64\vc15'
@@ -118,9 +118,23 @@ $sample = 'samples/thorium/small-thorium.bmp'
 
 ## 场景运行与扩展
 
-基础库 `wow_vision` 负责采集、找色、跟踪和场景运行。内置场景编译在独立的 `wow_scenes` 库中，链接它时会一并链接基础库。仅复用采集或运行器的程序可以只链接 `wow_vision`，单独构建该目标可运行 `cmake --build build --target wow_vision`。
+基础库 `wow_vision` 负责采集、找色、跟踪和场景运行。每个场景在 `src/scenes/` 下有独立目录。C++ 宿主可链接单个场景目标，例如 `wow_scene_colors`，或链接包含所有内置场景实现的静态库 `wow_scenes`。仅复用采集或运行器的程序可以只链接 `wow_vision`，单独构建该目标可运行 `cmake --build build --target wow_vision`。
 
-命令行根据场景名调用组装函数。判色场景使用像素规则，采矿场景组合目标观察器和采集完成规则。使用模板或 YOLO 时，组装函数使用可选的 `wow_yolo` 库创建检测器。入口负责提供 BMP 序列或窗口帧源、运行时钟和观察记录，将动作请求打印到终端。
+每个场景的 `command.cpp` 解析该场景的选项，`main.cpp` 选择要运行的场景。综合入口 `wow_detect` 按子命令选用同一个场景命令。所有入口共用帧源、键位绑定、动作执行和输出逻辑。采矿和检测通过 `src/cli/detector_args.cpp` 组装 `src/vision/` 下的模板或 YOLO 检测器。
+
+### 单独构建一个场景
+
+在已配置的构建目录执行对应命令，CMake 会同时构建该目标的依赖。
+
+| 场景 | 构建命令 | 示例入口 |
+| --- | --- | --- |
+| 判色 | `cmake --build build --target wow_colors` | `wow_colors.exe --point ...` |
+| 采矿 | `cmake --build build/msvc-yolo --target wow_mining` | `wow_mining.exe reference ...` |
+| 检测 | `cmake --build build/msvc-yolo --target wow_detection` | `wow_detection.exe yolo ...` |
+
+判色可以使用默认配置。采矿和检测的独立程序使用上文启用了 `WOW_WITH_YOLO` 的配置。可用各程序的 `--help` 查看参数。综合入口也支持原有的 `wow_detect colors`、`wow_detect mining` 和 `wow_detect reference` 等命令。
+
+### 源码位置
 
 | 位置 | 职责 |
 | --- | --- |
@@ -129,9 +143,9 @@ $sample = 'samples/thorium/small-thorium.bmp'
 | [键位绑定](src/runtime/key_bindings.hpp) | 把场景中的逻辑动作映射到玩家的实际键位 |
 | [帧输入](src/runtime/frame_source.hpp) | BMP 序列提供间隔 100 毫秒的模拟时间，窗口输入使用单调时钟，每次采集至少间隔约 100 毫秒 |
 | [目标观察器](src/scenes/target_observer.hpp) | 在同一帧上检测候选并跟踪选中位置，供需要目标坐标的场景复用 |
-| [检测场景](src/scenes/detection_scene.cpp) | 实现原有 `reference` 和 `yolo` 命令的点击请求、消失确认、超时逻辑 |
+| [检测场景](src/scenes/detection/detection_scene.cpp) | 实现原有 `reference` 和 `yolo` 命令的点击请求、消失确认、超时逻辑 |
 | [采矿场景](src/scenes/mining/mining_scene.cpp) | 寻找矿脉、请求交互、等待独立的采集结果提示。场景自己保存等待状态和时限 |
-| [判色场景](src/scenes/color_scene.cpp) | 按配置的采样点读取颜色，输出是否匹配。可用于观察技能栏等位置固定的界面元素 |
+| [判色场景](src/scenes/colors/color_scene.cpp) | 按配置的采样点读取颜色，输出是否匹配。可用于观察技能栏等位置固定的界面元素 |
 
 ### 试跑纯判色
 
@@ -139,7 +153,7 @@ $sample = 'samples/thorium/small-thorium.bmp'
 
 ```powershell
 $sample = 'samples/thorium/small-thorium.bmp'
-.\build\wow_detect.exe colors --point 172 151 29 159 119 0 --point 150 100 32 170 135 0 $sample
+.\build\wow_colors.exe --point 172 151 29 159 119 0 --point 150 100 32 170 135 0 $sample
 ```
 
 要观察实时技能栏，把采样点换成游戏客户区中标定的位置，并将最后的 BMP 路径换为 `--window "游戏窗口的完整标题" 50`。
@@ -151,8 +165,8 @@ $sample = 'samples/thorium/small-thorium.bmp'
 ```powershell
 $sample = 'samples/thorium/small-thorium.bmp'
 $frames = @($sample) * 4
-.\build\wow_detect.exe colors --point 172 151 29 159 119 0 --tap Skill1 --bind Skill1 F2 @frames
-.\build\wow_detect.exe colors --point 172 151 29 159 119 0 --hold MoveForward 300 @frames
+.\build\wow_colors.exe --point 172 151 29 159 119 0 --tap Skill1 --bind Skill1 F2 @frames
+.\build\wow_colors.exe --point 172 151 29 159 119 0 --hold MoveForward 300 @frames
 ```
 
 | 逻辑动作 | 默认键位 |
@@ -167,7 +181,7 @@ $frames = @($sample) * 4
 要实际发送，把下例的颜色、坐标和标题换成客户端的标定值。目标窗口须可见并位于前台。程序按完整标题绑定一个窗口，后台等待期间会消耗采集帧数，方便从终端切回游戏。实时执行器独立于截图检查到期和失焦，按 Ctrl+C 可结束采集并松键。判色场景发送配置的快捷键，检测场景发送左键，采矿场景在矿脉位置发送右键。
 
 ```powershell
-.\build\wow_detect.exe colors --point 12 8 220 180 60 8 --hold MoveForward 300 --bind MoveForward W --send-input --window "游戏窗口的完整标题" 100
+.\build\wow_colors.exe --point 12 8 220 180 60 8 --hold MoveForward 300 --bind MoveForward W --send-input --window "游戏窗口的完整标题" 100
 ```
 
 窗口执行器使用定向的 Win32 按键和鼠标消息。投递成功表示消息已进入目标窗口的队列，游戏是否响应要通过实际画面确认。BMP 回放和省略 `--send-input` 的窗口采集均只记录动作。
@@ -178,28 +192,28 @@ $frames = @($sample) * 4
 
 ```powershell
 $sample = 'samples/thorium/small-thorium.bmp'
-$detect = '.\build\msvc-yolo\wow_detect.exe'
-& $detect mining reference $sample 101 36 150 239 $sample $sample
+$mining = '.\build\msvc-yolo\wow_mining.exe'
+& $mining reference $sample 101 36 150 239 $sample $sample
 ```
 
 将输入改为 `--window`、完整窗口标题和采集次数，即可观察真实窗口。目标区域需要可见。窗口最小化或暂时不可用时输出 `unavailable` 及原因，保留等待状态并继续下一次采集。全部尝试均失败时命令以非零状态退出。
 
 ```powershell
-& $detect mining reference $sample 101 36 150 239 --window "游戏窗口的完整标题" 50
+& $mining reference $sample 101 36 150 239 --window "游戏窗口的完整标题" 50
 ```
 
-使用自训练模型时，改用 `mining yolo 模型.onnx 类别总数 矿脉类别编号`，后面接相同的场景选项和输入。完成提示需要在实际客户端上标定。用 `--success-pixel X Y R G B 容差` 指定采样点，可重复传入多个点。所有点须在同一帧命中。采样坐标相对于输入帧，应选择本轮采集成功后出现的独立提示。启动时已经亮起的提示须先消退，再开始新交互。
+使用自训练模型时，在 `wow_mining.exe` 后使用 `yolo 模型.onnx 类别总数 矿脉类别编号`，后面接相同的场景选项和输入。完成提示需要在实际客户端上标定。用 `--success-pixel X Y R G B 容差` 指定采样点，可重复传入多个点。所有点须在同一帧命中。采样坐标相对于输入帧，应选择本轮采集成功后出现的独立提示。启动时已经亮起的提示须先消退，再开始新交互。
 
 以下参数仅演示格式，坐标和颜色需要替换为自己的标定值。
 
 ```powershell
-& $detect mining reference $sample 101 36 150 239 --success-pixel 12 8 220 180 60 8 --timeout-ms 8000 --window "游戏窗口的完整标题" 100
+& $mining reference $sample 101 36 150 239 --success-pixel 12 8 220 180 60 8 --timeout-ms 8000 --window "游戏窗口的完整标题" 100
 ```
 
 未配置完成提示时仍可验证发现矿脉和发起交互。矿脉消失、采集失败都不会产生 `mining-complete`。默认确认时限为 8 秒，超时后输出 `mining-timeout`。同一矿脉持续可见期间只请求一次交互。
 
 ### 添加另一个场景
 
-1. 在 `src/scenes/` 下实现 `Scene::tick(frame, now)` 和 `reset()`。例如打怪场景可同时观察目标位置、姓名板和技能栏，自行判断何时请求选中、何时确认成功。
-2. 将源文件加入 CMake 的 `wow_scenes` 目标。在 [命令组装模块](src/cli/scene_commands.cpp) 编写返回 `std::unique_ptr<Scene>` 的组装函数，消费该场景的选项，然后在 `scenes` 表登记名称、函数和用法。余下参数由入口统一解析成帧源。C++ 宿主也可直接构造场景并调用 `run_frames(scene, source, trace)`。
+1. 在 `src/scenes/<场景名>/` 下实现 `Scene::tick(frame, now)` 和 `reset()`。例如打怪场景可同时观察目标位置、姓名板和技能栏，自行判断何时请求选中、何时确认成功。
+2. 参考 [判色命令](src/scenes/colors/command.cpp)，在场景目录的 `command.cpp` 实现参数解析，在 `command.hpp` 声明 `SceneCommand`，由本目录的 `main.cpp` 调用 `run_cli`。CMake 中用 `add_scene(场景名 实现文件名去掉扩展名 wow_scene_cli)` 注册实现，使用内置检测器时将最后一个参数换为 `wow_detector_cli`。用 `add_scene_executable(场景名)` 生成独立入口，同时在 [综合入口](src/detect_main.cpp) 的命令列表中登记该场景。
 3. 在 `SceneDecision::action` 中返回 `ClickRequest`、`KeyTap{GameKey::Skill1}` 或 `KeyHold{GameKey::MoveForward, std::chrono::milliseconds(300)}`。点击坐标相对于本帧。为场景构造确定的帧和时间序列，通过 `run_frames(scene, source, trace, executor)` 接入记录器或窗口执行器并验证动作。

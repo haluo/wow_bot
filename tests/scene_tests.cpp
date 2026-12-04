@@ -1,6 +1,6 @@
 #include "runtime/frame_source.hpp"
-#include "scenes/color_scene.hpp"
-#include "scenes/detection_scene.hpp"
+#include "scenes/colors/color_scene.hpp"
+#include "scenes/detection/detection_scene.hpp"
 #include "scenes/mining/mining_scene.hpp"
 
 #include <cstdio>

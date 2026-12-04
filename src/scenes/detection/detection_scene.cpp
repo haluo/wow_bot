@@ -1,4 +1,4 @@
-#include "scenes/detection_scene.hpp"
+#include "scenes/detection/detection_scene.hpp"
 
 #include <utility>
 
